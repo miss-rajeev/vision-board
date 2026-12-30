@@ -1,0 +1,8 @@
+# SECRETS - never commit these. Your Pexels key lives here locally.
+.streamlit/secrets.toml
+.env
+
+# Python env / noise
+.venv/
+__pycache__/
+*.pyc
