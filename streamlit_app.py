@@ -16,7 +16,7 @@ from datetime import datetime
 import streamlit as st
 from PIL import Image
 
-from core.board_image import render_board_png
+from core.board_image import gather_photos, render_board_png
 from core.curate import curate
 from core.provider import DemoProvider, OpenverseProvider, PexelsProvider, UnsplashProvider
 from core.spec import CATEGORY_HINTS, build_spec
@@ -104,13 +104,18 @@ if go:
             else:
                 provider = OpenverseProvider()
             curated = curate(spec, provider)
-            # interleave across categories for variety, then take just what we need
+            # interleave across categories for variety, skip duplicate images,
+            # then take just what we need
             pools = [list(c.photos) for c in curated]
             photo_urls: list[str] = []
+            seen: set[str] = set()
             while any(pools) and len(photo_urls) < n_fetch:
                 for pool in pools:
                     if pool and len(photo_urls) < n_fetch:
-                        photo_urls.append(pool.pop(0).src)
+                        src = pool.pop(0).src
+                        if src not in seen:
+                            seen.add(src)
+                            photo_urls.append(src)
 
         if demo:
             st.info("Using **random placeholder images** (demo mode).", icon="🎨")
@@ -125,14 +130,40 @@ if go:
             st.error("No images came back — try different wording, or (if on Openverse) wait a minute for the rate limit.")
         else:
             year = datetime.now().year + (1 if datetime.now().month == 12 else 0)
+            with st.spinner("Gathering your photos…"):
+                photos = gather_photos(photo_urls, uploaded_imgs, n_photos)
+            # Keep the loaded photos + spec in session so we can reshuffle the
+            # layout later WITHOUT re-fetching, and so the board survives the
+            # rerun that a button click triggers.
+            st.session_state["board_photos"] = photos
+            st.session_state["board_spec"] = spec
+            st.session_state["board_year"] = year
+            st.session_state["board_seed"] = 0
             with st.spinner("Painting your A4 board…"):
-                png = render_board_png(spec, photo_urls, uploaded_imgs, n_photos, year)
-            st.success("Your vision board is ready 🌟")
-            st.image(png, caption=f"{spec.title} — {year}", use_container_width=True)
-            st.download_button(
-                "⬇️ Download your vision board (A4 PNG)",
-                data=png,
-                file_name=f"vision_board_{year}.png",
-                mime="image/png",
-                use_container_width=True,
+                st.session_state["board_png"] = render_board_png(spec, photos, year, seed=0)
+
+# Render the board from session_state (persists across reruns / downloads)
+if "board_png" in st.session_state:
+    spec = st.session_state["board_spec"]
+    year = st.session_state["board_year"]
+    st.success("Your vision board is ready 🌟")
+    st.image(st.session_state["board_png"], caption=f"{spec.title} — {year}", use_container_width=True)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("🔀 Reshuffle layout", use_container_width=True,
+                     help="Rearrange the same photos — different ones on top, new positions"):
+            st.session_state["board_seed"] += 1
+            st.session_state["board_png"] = render_board_png(
+                spec, st.session_state["board_photos"], year,
+                seed=st.session_state["board_seed"],
             )
+            st.rerun()
+    with c2:
+        st.download_button(
+            "⬇️ Download (A4 PNG)",
+            data=st.session_state["board_png"],
+            file_name=f"vision_board_{year}.png",
+            mime="image/png",
+            use_container_width=True,
+        )
